@@ -160,6 +160,9 @@ model Store {
   platform          StorePlatform
   /// Mağazanın kök alan adı, ör. "www.ustapazar.com" (şema ve yol olmadan)
   domain            String
+  /// IdeaSoft API'nin gerçekten yanıt verdiği alan adı (ör. özel alan adı "ustapazar.myideasoft.com"a yönleniyorsa o).
+  /// Bağlantı başlarken /panel/auth yönlendirmesinden bulunur; boşsa domain kullanılır.
+  apiHost           String?
   environment       StoreEnvironment @default(TEST)
   status            StoreStatus      @default(PENDING_CREDENTIALS)
   /// Varsayılan salt okunur. Yazma ancak ayrı yetkilendirme + onay ile açılabilir.

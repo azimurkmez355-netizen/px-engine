@@ -67,7 +67,7 @@ export function AddStoreModal({ open, onClose }: { open: boolean; onClose: () =>
       <div className="space-y-4">
         {err && <Callout tone="bad">{err}</Callout>}
         <Field label="Mağaza adı"><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
-        <Field label="Mağaza alan adı" hint="IdeaSoft mağazanızın adresi. Şema (https://) gerekmez."><Input value={f.domain} onChange={(e) => setF({ ...f, domain: e.target.value })} /></Field>
+        <Field label="Mağaza alan adı" hint="Tercihen IdeaSoft adresi: magaza.myideasoft.com (ör. ustapazar.myideasoft.com). Özel alan adı girerseniz asıl IdeaSoft adresi bağlantı sırasında otomatik bulunur."><Input value={f.domain} onChange={(e) => setF({ ...f, domain: e.target.value })} /></Field>
         <Field label="Ortam" hint="Test ve canlı ortamlar ayrı kayıtlar, ayrı anahtarlar ve ayrı ürün verileriyle tutulur.">
           <Select className="w-full" value={f.environment} onChange={(e) => setF({ ...f, environment: e.target.value })}>
             <option value="TEST">Test</option>
@@ -221,7 +221,7 @@ function StorePanel({ store, info }: { store: Store; info: Info | undefined }) {
           />
           <div className="px-5 py-5">
             <Step n={1} title="Mağaza kaydı" state="done">
-              <div className="text-[12.5px] text-muted">{store.domain} · {store.environment === 'LIVE' ? 'Canlı ortam' : 'Test ortamı'}</div>
+              <div className="text-[12.5px] text-muted">{store.domain}{store.apiHost && store.apiHost !== store.domain ? ` → IdeaSoft adresi: ${store.apiHost}` : ''} · {store.environment === 'LIVE' ? 'Canlı ortam' : 'Test ortamı'}</div>
             </Step>
 
             <Step n={2} title="IdeaSoft API uygulama bilgileri" state={hasCreds && !editCreds ? 'done' : 'current'}>

@@ -58,6 +58,7 @@ export async function runSync(syncRunId: string, deps: { client?: IdeasoftClient
 
       const { items, total } = await client.listProducts(page);
       if (total !== null) totalReported = total;
+      else if (page === 1) totalReported = await client.countProducts();
       counters.pagesFetched++;
       seen += items.length;
 

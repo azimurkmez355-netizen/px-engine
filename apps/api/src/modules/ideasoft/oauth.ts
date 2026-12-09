@@ -4,7 +4,7 @@ import { decryptSecret, encryptSecret } from '../../lib/crypto.js';
 import { env } from '../../config/env.js';
 import { ideasoftConfig, IDEASOFT_CALLBACK_PATH } from './config.js';
 import { IdeasoftError } from './errors.js';
-import { storeBaseUrl } from './host.js';
+import { apiHostFor, storeBaseUrl } from './host.js';
 import { assertPublicHost, fetchWithTimeout } from './net.js';
 
 export const redirectUri = () => `${env.API_URL}${IDEASOFT_CALLBACK_PATH}`;
@@ -75,7 +75,7 @@ async function saveTokens(storeId: string, t: z.infer<typeof tokenResponse>) {
 export async function exchangeCode(storeId: string, code: string) {
   const store = await prisma.store.findUniqueOrThrow({ where: { id: storeId }, include: { credential: true } });
   if (!store.credential) throw new IdeasoftError('NOT_CONNECTED', 'API kimlik bilgileri girilmemiş');
-  const t = await tokenRequest(store.domain, {
+  const t = await tokenRequest(await apiHostFor(store), {
     grant_type: 'authorization_code',
     client_id: decryptSecret(store.credential.encClientId),
     client_secret: decryptSecret(store.credential.encClientSecret),
@@ -89,7 +89,7 @@ export async function refreshAccessToken(storeId: string): Promise<string> {
   const store = await prisma.store.findUniqueOrThrow({ where: { id: storeId }, include: { credential: true } });
   const c = store.credential;
   if (!c?.encRefreshToken) throw new IdeasoftError('AUTH_EXPIRED', 'Yenileme anahtarı yok');
-  const t = await tokenRequest(store.domain, {
+  const t = await tokenRequest(await apiHostFor(store), {
     grant_type: 'refresh_token',
     client_id: decryptSecret(c.encClientId),
     client_secret: decryptSecret(c.encClientSecret),

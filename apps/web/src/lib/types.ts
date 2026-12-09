@@ -14,7 +14,7 @@ export interface SyncRun {
   errors?: Array<{ id: string; externalId: string | null; message: string }>;
 }
 export interface Store {
-  id: string; name: string; platform: 'IDEASOFT'; domain: string; environment: 'TEST' | 'LIVE'; status: StoreStatus;
+  id: string; name: string; platform: 'IDEASOFT'; domain: string; apiHost: string | null; environment: 'TEST' | 'LIVE'; status: StoreStatus;
   accessMode: 'READ_ONLY' | 'READ_WRITE'; writeApprovedAt: string | null; grantedScopes: string | null;
   lastSyncAt: string | null; lastErrorCode: string | null; lastErrorMessage: string | null; lastErrorAt: string | null; createdAt: string;
   productCount: number;

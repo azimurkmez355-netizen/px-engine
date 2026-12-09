@@ -7,7 +7,7 @@ import { AppError, badRequest, conflict, notFound } from '../../lib/errors.js';
 import { encryptSecret, decryptSecret, hashToken, maskSecret, randomToken, safeEqual } from '../../lib/crypto.js';
 import { audit } from '../../lib/audit.js';
 import { env, encryptionConfigured } from '../../config/env.js';
-import { normalizeStoreDomain } from '../ideasoft/host.js';
+import { apiHostFor, normalizeStoreDomain } from '../ideasoft/host.js';
 import { buildAuthorizeUrl, exchangeCode, redirectUri } from '../ideasoft/oauth.js';
 import { IdeasoftClient } from '../ideasoft/client.js';
 import { IdeasoftError, IDEASOFT_ERROR_HELP } from '../ideasoft/errors.js';
@@ -49,7 +49,7 @@ async function ownedStore(orgId: string, id: string) {
   return s;
 }
 
-async function startAuthorization(store: { id: string; organizationId: string; domain: string }, userId: string) {
+async function startAuthorization(store: { id: string; organizationId: string; domain: string; apiHost?: string | null }, userId: string) {
   const cred = await prisma.storeCredential.findUnique({ where: { storeId: store.id }, select: { encClientId: true } });
   if (!cred) throw badRequest('Önce IdeaSoft API Client ID ve Client Secret bilgilerini girin');
   const state = randomToken();
@@ -57,7 +57,9 @@ async function startAuthorization(store: { id: string; organizationId: string; d
     data: { stateHash: hashToken(state), storeId: store.id, userId, expiresAt: new Date(Date.now() + 10 * 60_000) },
   });
   await audit({ organizationId: store.organizationId, userId, action: 'store.oauth_started', targetType: 'store', targetId: store.id });
-  return { authorizeUrl: buildAuthorizeUrl(store.domain, decryptSecret(cred.encClientId), state) };
+  // Özel alan adı asıl IdeaSoft adresine yönleniyorsa parametreler düşer; izin adresi asıl alan adıyla kurulur.
+  const host = await apiHostFor(store);
+  return { authorizeUrl: buildAuthorizeUrl(host, decryptSecret(cred.encClientId), state) };
 }
 
 async function verifyConnection(storeId: string) {
@@ -242,7 +244,7 @@ export default async function storeRoutes(app: FastifyInstance) {
     try {
       const page = await verifyConnection(id);
       await audit({ organizationId: orgId, userId, action: 'store.connection_tested', targetType: 'store', targetId: id, meta: { ok: true } });
-      return { ok: true, latencyMs: Date.now() - started, totalReported: page.total, sampleFields: page.items[0] ? Object.keys(page.items[0]).sort() : [] };
+      return { ok: true, latencyMs: Date.now() - started, totalReported: page.total ?? (await IdeasoftClient.forStore(id).then((c) => c.countProducts()).catch(() => null)), sampleFields: page.items[0] ? Object.keys(page.items[0]).sort() : [] };
     } catch (e) {
       const appErr = ideasoftToApp(e);
       if (e instanceof IdeasoftError && e.code !== 'NOT_CONNECTED') {

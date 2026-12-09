@@ -2,6 +2,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { getApp, registerUser, type Agent } from './helpers.js';
 import { ideasoftProduct, startMockIdeasoft } from './mock-ideasoft.js';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { prisma } from '../src/lib/prisma.js';
 import { IdeasoftClient } from '../src/modules/ideasoft/client.js';
 
@@ -150,6 +152,38 @@ describe('IdeaSoft connection', () => {
     const r = await agent.req('POST', `/stores/${s.body.id}/sync`);
     expect(r.status).toBe(409);
     expect(r.body.error.code).toBe('STORE_NOT_CONNECTED');
+  });
+});
+
+describe('custom domain redirect', () => {
+  it('builds the approval link on the real IdeaSoft host when the custom domain redirects /panel/auth', async () => {
+    // Özel alan adı: /panel/auth isteğini asıl IdeaSoft adresine yönlendirir (parametreler düşer).
+    const custom = http.createServer((req, res) => {
+      res.writeHead(301, { location: `http://${mock.domain}/panel/auth` });
+      res.end();
+    });
+    await new Promise<void>((r) => custom.listen(0, '127.0.0.1', r));
+    const customDomain = `127.0.0.1:${(custom.address() as AddressInfo).port}`;
+    try {
+      const { agent } = await registerUser(app);
+      const s = await agent.req('POST', '/stores', { name: 'Özel alan adlı mağaza', domain: customDomain, environment: 'TEST' });
+      await agent.req('PUT', `/stores/${s.body.id}/credentials`, { clientId: 'client-abc-123', clientSecret: 'secret-xyz' });
+      const start = await agent.req('POST', `/stores/${s.body.id}/test`, { authorizeIfNeeded: true });
+      expect(start.status).toBe(202);
+      const url = new URL(start.body.authorizeUrl);
+      expect(url.host).toBe(mock.domain);
+      expect(url.pathname).toBe('/panel/auth');
+      expect(url.searchParams.get('client_id')).toBe('client-abc-123');
+      expect(url.searchParams.get('state')).toBeTruthy();
+      // Onaydan sonra token ve ürün istekleri de asıl adrese gider.
+      const cb = await agent.req('GET', `/integrations/ideasoft/callback?code=c&state=${encodeURIComponent(url.searchParams.get('state')!)}`);
+      expect(cb.headers.location).toContain('result=connected');
+      const store = await prisma.store.findUniqueOrThrow({ where: { id: s.body.id } });
+      expect(store.apiHost).toBe(mock.domain);
+      expect(store.domain).toBe(customDomain);
+    } finally {
+      await new Promise<void>((r) => custom.close(() => r()));
+    }
   });
 });
 

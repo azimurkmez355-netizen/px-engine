@@ -130,3 +130,14 @@ describe('eligibility', () => {
     expect(s.compare).toBe('plan_locked');
   });
 });
+
+describe('IdeaSoft products/count parsing', async () => {
+  const { parseCount } = await import('../src/modules/ideasoft/client.js');
+  it('accepts number, numeric text and {count} objects', () => {
+    expect(parseCount(7303)).toBe(7303);
+    expect(parseCount(' 42 ')).toBe(42);
+    expect(parseCount({ count: 12 })).toBe(12);
+    expect(parseCount({ total: 'x' })).toBeNull();
+    expect(parseCount(null)).toBeNull();
+  });
+});

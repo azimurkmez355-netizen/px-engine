@@ -1,7 +1,7 @@
 import { prisma } from '../../lib/prisma.js';
 import { ideasoftConfig } from './config.js';
 import { IdeasoftError } from './errors.js';
-import { storeBaseUrl } from './host.js';
+import { apiHostFor, storeBaseUrl } from './host.js';
 import { assertPublicHost, fetchWithTimeout } from './net.js';
 import { getAccessToken, refreshAccessToken } from './oauth.js';
 
@@ -24,10 +24,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  */
 export class IdeasoftClient {
   private lastRequestAt = 0;
-  private hostChecked = false;
+  private host: string | null = null;
 
   constructor(
-    private readonly store: { id: string; domain: string; accessMode: 'READ_ONLY' | 'READ_WRITE'; writeApprovedAt: Date | null },
+    private readonly store: { id: string; domain: string; apiHost?: string | null; accessMode: 'READ_ONLY' | 'READ_WRITE'; writeApprovedAt: Date | null },
     private readonly opts: { minIntervalMs?: number; sleep?: (ms: number) => Promise<void> } = {},
   ) {}
 
@@ -52,11 +52,11 @@ export class IdeasoftClient {
 
   async request(method: Method, path: string, query: Record<string, string | number> = {}): Promise<{ data: unknown; headers: Headers }> {
     this.assertMethodAllowed(method);
-    if (!this.hostChecked) {
-      await assertPublicHost(this.store.domain);
-      this.hostChecked = true;
+    if (!this.host) {
+      this.host = await apiHostFor(this.store);
+      await assertPublicHost(this.host);
     }
-    const url = new URL(`${ideasoftConfig.apiBasePath}${path}`, storeBaseUrl(this.store.domain));
+    const url = new URL(`${ideasoftConfig.apiBasePath}${path}`, storeBaseUrl(this.host));
     for (const [k, v] of Object.entries(query)) url.searchParams.set(k, String(v));
 
     let token = await getAccessToken(this.store.id);
@@ -107,6 +107,31 @@ export class IdeasoftClient {
     const { data, headers } = await this.request('GET', ideasoftConfig.productsPath, { page, limit, sort: 'id' });
     return normalizePage(data, headers);
   }
+
+  /**
+   * Mağazadaki ürün sayısı (GET /products/count — seovisi'nin UstaPazar'da kullandığı yol).
+   * Yanıt sayı, metin ya da {count: n} olabilir. Okunamazsa null: sayfalama yine eksik sayfayla biter.
+   */
+  async countProducts(): Promise<number | null> {
+    try {
+      const { data } = await this.request('GET', `${ideasoftConfig.productsPath}/count`);
+      return parseCount(data);
+    } catch (e) {
+      if (e instanceof IdeasoftError && ['ENDPOINT_NOT_FOUND', 'INVALID_RESPONSE'].includes(e.code)) return null;
+      throw e;
+    }
+  }
+}
+
+export function parseCount(data: unknown): number | null {
+  if (typeof data === 'number' && Number.isFinite(data)) return Math.trunc(data);
+  if (typeof data === 'string' && /^\d+$/.test(data.trim())) return Number(data.trim());
+  if (data && typeof data === 'object') {
+    for (const v of Object.values(data as Record<string, unknown>)) {
+      if (typeof v === 'number' && Number.isFinite(v)) return Math.trunc(v);
+    }
+  }
+  return null;
 }
 
 function backoff(attempt: number) {
