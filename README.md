@@ -100,6 +100,30 @@ Gizli değerler yalnızca backend ortamında tutulur. Frontend koduna hiçbir an
 
 ---
 
+## Railway'de yayınlama
+
+Depo kökündeki `Dockerfile` ve `railway.json` ile tek bir servis olarak çalışır:
+- Panel `/` adresinde, API `/api` adresinde sunulur.
+- Arka plan işçisi aynı süreçte çalışır (`PX_EMBEDDED_WORKER=1`).
+- Her açılışta migration'lar ve plan tanımları uygulanır.
+
+Kurulum adımları:
+
+1. Railway projesine **PostgreSQL** ve **Redis** ekleyin.
+2. Bu depodan bir servis oluşturun.
+3. Servise şu değişkenleri girin:
+
+| Değişken | Değer |
+|---|---|
+| `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` |
+| `REDIS_URL` | `${{Redis.REDIS_URL}}` |
+| `APP_URL` | `https://<servis-alan-adı>` |
+| `API_URL` | `https://<servis-alan-adı>/api` |
+| `PX_ENCRYPTION_KEY` | `openssl rand -base64 32` |
+| `SESSION_SECRET` | `openssl rand -hex 32` |
+
+IdeaSoft'a girilecek dönüş adresi: `https://<servis-alan-adı>/api/integrations/ideasoft/callback`.
+
 ## Mimari
 
 ```

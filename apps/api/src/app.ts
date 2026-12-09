@@ -1,4 +1,7 @@
 import Fastify, { type FastifyError } from 'fastify';
+import fastifyStatic from '@fastify/static';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
@@ -19,8 +22,23 @@ import { IDEASOFT_CALLBACK_PATH } from './modules/ideasoft/config.js';
 
 const STATE_CHANGING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
+/**
+ * Üretimde tek servis: panel "/" altında, API "/api" altında sunulur.
+ * WEB_DIST tanımlıysa /api önekli istekler API'ye, diğerleri panel dosyalarına yönlendirilir.
+ */
+const WEB_DIST = process.env.WEB_DIST ? path.resolve(process.env.WEB_DIST) : null;
+const WEB_PREFIX = '/__web';
+
 export async function buildApp() {
+  const serveWeb = !!WEB_DIST && existsSync(path.join(WEB_DIST, 'index.html'));
   const app = Fastify({
+    rewriteUrl: serveWeb
+      ? (req) => {
+          const url = req.url ?? '/';
+          if (url === '/api' || url.startsWith('/api/') || url.startsWith('/api?')) return url.slice(4) || '/';
+          return WEB_PREFIX + url;
+        }
+      : undefined,
     logger: loggerOptions,
     trustProxy: true,
     bodyLimit: 1024 * 1024,
@@ -43,7 +61,7 @@ export async function buildApp() {
         throw new AppError(403, 'CSRF', 'İstek doğrulanamadı');
       }
     }
-    if (req.url.startsWith('/public/')) return;
+    if (req.url.startsWith('/public/') || req.url.startsWith(WEB_PREFIX)) return;
     await resolveSession(req);
   });
 
@@ -69,6 +87,13 @@ export async function buildApp() {
   await app.register(experienceRoutes);
   await app.register(dashboardRoutes);
   await app.register(planRoutes);
+
+  if (serveWeb) {
+    await app.register(fastifyStatic, { root: WEB_DIST!, prefix: `${WEB_PREFIX}/`, wildcard: false, index: false, maxAge: '1h' });
+    // SPA: bilinmeyen panel yolları index.html'e düşer (önbelleğe alınmaz).
+    app.get(`${WEB_PREFIX}/*`, async (_req, reply) => reply.header('cache-control', 'no-cache').sendFile('index.html'));
+    app.get(WEB_PREFIX, async (_req, reply) => reply.header('cache-control', 'no-cache').sendFile('index.html'));
+  }
 
   void IDEASOFT_CALLBACK_PATH;
   return app;
