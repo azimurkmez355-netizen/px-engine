@@ -1,0 +1,139 @@
+# PX Engine — Global Product Experience Platform
+
+Çok kiracılı (multi-tenant) SaaS. E-ticaret mağazalarındaki markalı ürünleri tanır. Yalnızca erişim izni olan üretici ve lisanslı kaynaklardan doğrulanabilir veri toplar. Bu veriyle interaktif ürün deneyimleri üretir.
+
+İlk gerçek test mağazası **UstaPazar.com (IdeaSoft)**. IdeaSoft bağlantısı **salt okunur** çalışır.
+
+---
+
+## Hızlı başlangıç
+
+Gereksinimler: Node 22+, pnpm 10, PostgreSQL 16, Redis 7.
+
+1. Bağımlılıkları kurun ve ortam dosyasını hazırlayın:
+
+```bash
+pnpm install
+cp apps/api/.env.example apps/api/.env
+```
+
+2. `apps/api/.env` içinde iki değeri doldurun:
+   - `PX_ENCRYPTION_KEY` → `openssl rand -base64 32`
+   - `SESSION_SECRET` → `openssl rand -hex 32`
+3. Veritabanını hazırlayın. Seed, planları oluşturur; fiyat alanları boş bırakılır.
+
+```bash
+pnpm db:migrate
+pnpm db:seed
+```
+
+4. Üç ayrı terminalde servisleri başlatın:
+
+```bash
+pnpm dev:api      # http://localhost:4000
+```
+
+```bash
+pnpm dev:worker   # BullMQ işçisi: senkronizasyon, keşif, zamanlayıcı
+```
+
+```bash
+pnpm dev:web      # http://localhost:5173
+```
+
+Testleri çalıştırmak için:
+
+```bash
+pnpm --filter @px/api test
+```
+
+Testler ayrı `px_engine_test` veritabanını kullanır. API testleri 37 adettir ve gerçek PostgreSQL ile yerel bir IdeaSoft taklit sunucusuna karşı çalışır. Bu taklit sunucu yalnızca test içindir; uygulama kodu onu kullanmaz.
+
+### Ortam değişkenleri
+
+| Değişken | Zorunlu | Açıklama |
+|---|---|---|
+| `DATABASE_URL`, `REDIS_URL` | ✔ | PostgreSQL / Redis |
+| `APP_URL` | ✔ | Panel adresi (CORS, OAuth dönüşünden sonra yönlendirme) |
+| `API_URL` | ✔ | API'nin dışarıdan erişilen adresi. IdeaSoft redirect URI bundan türetilir. |
+| `PX_ENCRYPTION_KEY` | ✔ | Mağaza anahtarlarını şifreleyen AES-256-GCM anahtarı (32 bayt, base64) |
+| `SESSION_SECRET` | ✔ | Oturum belirteçlerinin HMAC özeti |
+| `ANTHROPIC_API_KEY` | – | AI Ürün Danışmanı. Yoksa modül "yapılandırılmadı" görünür. |
+| `ICECAT_USERNAME`, `ICECAT_API_TOKEN` | – | Icecat kaynak adaptörü. Yoksa kaynak "yapılandırılmadı" görünür. |
+| `IDEASOFT_*` | – | Uç nokta yolu, sayfa boyutu ve istek aralığı geçersiz kılmaları (`.env.example`) |
+
+Gizli değerler yalnızca backend ortamında tutulur. Frontend koduna hiçbir anahtar girmez.
+
+---
+
+## UstaPazar.com (IdeaSoft) bağlantısı
+
+1. Panelde **Entegrasyonlar › IdeaSoft › Mağaza ekle** adımını açın. Alan adı olarak `www.ustapazar.com` girin. Önce **Test** ortamı önerilir; test ve canlı kayıtlar ayrı anahtar ve ayrı ürün verisiyle tutulur.
+2. IdeaSoft yönetim panelinde bir API uygulaması oluşturun:
+   - Panelin gösterdiği dönüş adresini girin: `{API_URL}/integrations/ideasoft/callback`.
+   - Yalnızca ürün, marka ve kategori **okuma** izinleri verin.
+3. Client ID ve Client Secret'ı panele girin. Değerler sunucuda şifrelenir ve bir daha gösterilmez.
+4. **IdeaSoft ile yetkilendir** butonuna basın. Panel, OAuth onayı alındıktan sonra mağazadan 1 ürün okur. Bu okuma başarılı olmadan "Bağlı" durumu gösterilmez.
+5. **İlk senkronizasyonu başlat** butonuna basın. Senkronizasyon şöyle çalışır:
+   - Ürünler sayfalanarak çekilir ve `(mağaza, IdeaSoft ürün ID)` ile tekilleştirilir.
+   - Değişiklikler alan bazında kaydedilir.
+   - Mağazadan kalkan ürünler silinmez, işaretlenir.
+   - 24 saatte bir otomatik senkronizasyon yapılır.
+
+> ⚠️ **Doğrulanması gereken nokta:** Geliştirme ortamından IdeaSoft resmi API dokümantasyonuna erişilemedi. Uç nokta yolları yaygın IdeaSoft Admin API yapısına göre varsayılan olarak ayarlandı:
+> - `/admin/user/auth`
+> - `/oauth/v2/token`
+> - `/admin-api/products`
+> - toplam ürün sayısı için `total_count` başlığı
+>
+> İlk gerçek bağlantıda bunları doğrulayın; farklıysa `IDEASOFT_*` değişkenleriyle değiştirin. Bir yol yanlışsa bağlantı açık bir hata koduyla başarısız olur, sahte başarı gösterilmez.
+
+### Güvenlik kuralları (uygulanan)
+
+- **Salt okunur istemci:** GET dışındaki her istek `READ_ONLY_VIOLATION` ile engellenir. Yazma modu yalnızca TEST ortamında açılabilir ve bunun için firma sahibinin alan adını yazarak ayrıca onay vermesi gerekir. Canlı mağazada yazma modu reddedilir.
+- **Anahtar saklama:** Anahtarlar AES-256-GCM ile şifrelenir. API yanıtlarında yalnızca maskeli Client ID döner. Loglarda redaksiyon ve hata metni temizleme uygulanır.
+- **OAuth güvenliği:** `state` tek kullanımlıktır, 10 dakika geçerlidir ve oturumdaki kullanıcıya bağlıdır.
+- **Ağ güvenliği:** Mağaza alan adı için SSRF koruması vardır; özel IP adresleri ve yönlendirmeler engellenir.
+- **Hız sınırları:** İstekler arasında en az 500 ms beklenir. 429 yanıtında `Retry-After` başlığına uyulur. 401 yanıtında belirteç bir kez yenilenir.
+- **Kiracı izolasyonu:** Her sorgu `organizationId` ile kapsamlanır. Fiyat ve stok global veritabanına aktarılmaz.
+- **Uygulama güvenliği:** Argon2id şifreler, HttpOnly oturum çerezi, CSRF başlık kontrolü, hız sınırlama ve denetim kaydı.
+
+---
+
+## Mimari
+
+```
+apps/api   Fastify 5 · Prisma 6 · PostgreSQL · Redis/BullMQ · zod
+  src/modules/auth          kayıt, giriş, oturumlar, davet kabulü
+  src/modules/org           firma, üyeler, roller (Owner/Admin/Editor/Analyst), denetim, bildirimler
+  src/modules/stores        mağaza CRUD, şifreli kimlik bilgileri, OAuth, senkronizasyon çalıştırmaları
+  src/modules/ideasoft      OAuth istemcisi, salt okunur API istemcisi, eşleyici, içe aktarıcı
+  src/modules/catalog       ürün listesi/filtreler, ürün detayı, eşleştirme kuyruğu, eksik veri
+  src/modules/discovery     GTIN analizi, marka/model tespiti, aday puanlama (otomatik seçim yok)
+  src/modules/sources       kaynak adaptörleri (Icecat; üretici adaptörleri beklemede)
+  src/modules/verification  4 seviyeli doğrulama, kaynak metadatası, çelişki tespiti
+  src/modules/experiences   modül uygunluk motoru, deneyim düzenleyici, yayınlama, herkese açık uç nokta
+  src/modules/advisor       kaynaklı AI danışman (Claude, alıntılarla; yetersiz bilgide cevap vermez)
+  src/modules/dashboard     özet metrikleri, sistem sağlığı, analitik
+  src/modules/plans         planlar (fiyatlar DB'de, sabit kodlanmamış), abonelik kullanımı
+  src/jobs                  BullMQ kuyruğu, işçi, saatlik zamanlayıcı
+apps/web   Vite · React 19 · React Router 7 · TanStack Query · Tailwind v4
+```
+
+## Aşama durumu
+
+| Aşama | Kapsam | Durum |
+|---|---|---|
+| 1 | Çekirdek: auth, firmalar, roller, plan yapısı, panel iskeleti | ✅ Tamam |
+| 2 | IdeaSoft: OAuth, salt okunur istemci, sayfalı senkron, tekilleştirme, değişiklik takibi | ✅ Tamam. Uç nokta yolları gerçek mağazada doğrulanmalı. |
+| 3 | Keşif: kimlik analizi, aday eşleştirme, inceleme kuyruğu | ✅ Motor hazır. **Etkin veri kaynağı yok:** Icecat hesap bekliyor; Bosch, Makita, DeWalt, TCL, GS1 ve EPREL adaptörleri lisans/erişim izni bekliyor. |
+| 4 | Doğrulama: 4 seviye, kaynak metadatası, çelişki | ✅ Altyapı hazır. Kaynak gelince dolacak. |
+| 5 | Deneyimler: uygunluk motoru, düzenleyici, taslak/onay/yayın | ✅ Tamam. Modüller yalnızca doğrulanmış veriyle açılır. |
+| 6 | 3D/AR, anatomi, uyumluluk, AI içerik | 🟡 Kurallar ve durum ekranları hazır. Dosya depolama ve model yükleme yok. |
+| 7 | JS SDK, webhook, herkese açık API, ödeme, e-posta | ⏳ Başlanmadı. Ekranlarda "yapılandırılmadı" olarak açıkça gösterilir. |
+
+**Bilinçli olarak yapılmayanlar:**
+- Kullanım koşullarını ihlal eden kazıma (scraping).
+- İzinsiz görsel veya model yayınlama.
+- Sahte bağlantı, sahte senkronizasyon veya sahte istatistik.
+- Dönüşüm takibi bağlanmadığı için dönüşüm oranı gösterilmez.

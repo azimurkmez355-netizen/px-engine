@@ -14,6 +14,27 @@ export default async function sourceRoutes(app: FastifyInstance) {
     });
   });
 
+  /**
+   * Global ürün veritabanı. Global kayıtlar paylaşılabilir ortak bilgidir; burada yalnızca
+   * bu firmanın ürünleriyle eşleşmiş kayıtlar ve toplam sayı gösterilir. Ticari veri içermez.
+   */
+  app.get('/global-products', async (req) => {
+    const { orgId } = requireOrg(req, 'products:read');
+    const [total, linked] = await Promise.all([
+      prisma.globalProduct.count(),
+      prisma.globalProduct.findMany({
+        where: { storeProducts: { some: { organizationId: orgId } } },
+        take: 200,
+        orderBy: { updatedAt: 'desc' },
+        select: {
+          id: true, brand: true, model: true, manufacturerCode: true, gtins: true, category: true, updatedAt: true,
+          _count: { select: { facts: true, assets: true, variants: true } },
+        },
+      }),
+    ]);
+    return { total, linked };
+  });
+
   /** Doğrulama özeti: yalnızca bu firmanın eşleştirdiği global ürünlere ait bilgiler */
   app.get('/verification/summary', async (req) => {
     const { orgId } = requireOrg(req, 'products:read');
