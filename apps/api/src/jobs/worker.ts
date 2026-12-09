@@ -5,6 +5,9 @@ import { QUEUE_NAME, getQueue, type JobData } from './queue.js';
 import { handleJob } from './handlers.js';
 import { syncSourceRegistry } from '../modules/sources/registry.js';
 
+import { loadSecrets } from '../config/secrets.js';
+
+await loadSecrets();
 await syncSourceRegistry();
 
 const worker = new Worker<JobData>(

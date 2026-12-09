@@ -116,15 +116,20 @@ export function WebhooksPage() {
   );
 }
 
-interface Health { ok: boolean; database: boolean; redis: boolean; workers: number; sourcesActive: number; sourcesTotal: number; aiConfigured: boolean }
+interface Health { ok: boolean; database: boolean; redis: boolean; jobMode: 'queue' | 'in-process'; encryptionConfigured: boolean; workers: number; sourcesActive: number; sourcesTotal: number; aiConfigured: boolean }
 
 export function IntegrationStatusPage() {
   const h = useQuery({ queryKey: ['health'], queryFn: () => get<Health>('/health'), refetchInterval: 15_000 });
   const { stores } = useSession();
   const rows: Array<[string, boolean | 'warn', string]> = h.data ? [
     ['PostgreSQL', h.data.database, h.data.database ? 'Çalışıyor' : 'Erişilemiyor'],
-    ['Redis kuyruğu', h.data.redis, h.data.redis ? 'Çalışıyor' : 'Erişilemiyor'],
-    ['Arka plan işçisi', h.data.workers > 0, h.data.workers > 0 ? `${h.data.workers} işçi` : 'Çalışmıyor — senkronizasyonlar kuyrukta bekler'],
+    ...(h.data.jobMode === 'in-process'
+      ? [['Arka plan işleri', 'warn', 'Süreç içinde (Redis tanımlı değil) — yeniden başlatmada yarım kalan iş başarısız işaretlenir'] as [string, 'warn', string]]
+      : [
+          ['Redis kuyruğu', h.data.redis, h.data.redis ? 'Çalışıyor' : 'Erişilemiyor'] as [string, boolean, string],
+          ['Arka plan işçisi', h.data.workers > 0, h.data.workers > 0 ? `${h.data.workers} işçi` : 'Çalışmıyor — senkronizasyonlar kuyrukta bekler'] as [string, boolean, string],
+        ]),
+    ['Şifreleme anahtarı', h.data.encryptionConfigured ? true : 'warn', h.data.encryptionConfigured ? 'Tanımlı' : 'Tanımlı değil — mağaza API bilgileri kaydedilemez'],
     ['Veri kaynakları', h.data.sourcesActive > 0 ? true : 'warn', `${h.data.sourcesActive}/${h.data.sourcesTotal} etkin`],
     ['AI servisi', h.data.aiConfigured ? true : 'warn', h.data.aiConfigured ? 'Yapılandırıldı' : 'Yapılandırılmadı'],
     ...stores.map((s): [string, boolean | 'warn', string] => [`${s.name} (${s.environment === 'LIVE' ? 'canlı' : 'test'})`, s.status === 'CONNECTED' ? true : s.status === 'ERROR' ? false : 'warn', `${STORE_STATUS[s.status]?.label}${s.lastErrorCode ? ` · ${s.lastErrorCode}` : ''}`]),

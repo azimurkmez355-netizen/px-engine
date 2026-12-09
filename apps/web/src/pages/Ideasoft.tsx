@@ -15,6 +15,7 @@ import type { Store, SyncRun } from '../lib/types';
 
 interface Info {
   redirectUri: string;
+  encryptionConfigured: boolean;
   requestedAccess: string;
   endpoints: { authorize: string; token: string; products: string; pageSize: number; minRequestIntervalMs: number };
   endpointVerification: string;
@@ -228,7 +229,11 @@ function StorePanel({ store, info }: { store: Store; info: Info | undefined }) {
                     IdeaSoft yönetim panelinde bir API uygulaması oluşturun, aşağıdaki dönüş adresini (redirect URI) girin ve yalnızca <b>okuma</b> izinlerini verin.
                   </p>
                   {info && <Field label="Dönüş adresi (Redirect URI)"><CopyField value={info.redirectUri} /></Field>}
-                  <CredentialsForm store={store} onDone={() => setEditCreds(false)} />
+                  {info && !info.encryptionConfigured ? (
+                    <Callout tone="warn" title="Sunucuda şifreleme anahtarı tanımlı değil">
+                      API bilgileri şifrelenmeden saklanmayacağı için bu adım kapalı. Railway'de servisin Variables bölümüne <code>PX_ENCRYPTION_KEY</code> ekleyin (değer: <code>openssl rand -base64 32</code> çıktısı); servis yeniden başladığında bu form açılır.
+                    </Callout>
+                  ) : <CredentialsForm store={store} onDone={() => setEditCreds(false)} />}
                 </div>
               ) : (
                 <div className="text-[12.5px] text-muted">API bilgilerini yalnızca sahip ve yöneticiler girebilir.</div>

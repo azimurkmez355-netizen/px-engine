@@ -10,6 +10,7 @@ import { env } from './config/env.js';
 import { loggerOptions } from './lib/logger.js';
 import { AppError } from './lib/errors.js';
 import { resolveSession } from './lib/auth.js';
+import { loadSecrets } from './config/secrets.js';
 import authRoutes from './modules/auth/routes.js';
 import orgRoutes from './modules/org/routes.js';
 import storeRoutes from './modules/stores/routes.js';
@@ -30,6 +31,7 @@ const WEB_DIST = process.env.WEB_DIST ? path.resolve(process.env.WEB_DIST) : nul
 const WEB_PREFIX = '/__web';
 
 export async function buildApp() {
+  await loadSecrets();
   const serveWeb = !!WEB_DIST && existsSync(path.join(WEB_DIST, 'index.html'));
   const app = Fastify({
     rewriteUrl: serveWeb

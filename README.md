@@ -102,27 +102,23 @@ Gizli değerler yalnızca backend ortamında tutulur. Frontend koduna hiçbir an
 
 ## Railway'de yayınlama
 
-Depo kökündeki `Dockerfile` ve `railway.json` ile tek bir servis olarak çalışır:
-- Panel `/` adresinde, API `/api` adresinde sunulur.
-- Arka plan işçisi aynı süreçte çalışır (`PX_EMBEDDED_WORKER=1`).
-- Her açılışta migration'lar ve plan tanımları uygulanır.
+Depo kökündeki `Dockerfile` ve `railway.json` ile tek servis olarak çalışır. Panel `/` adresinde, API `/api` adresinde sunulur. Her açılışta migration'lar ve plan tanımları otomatik uygulanır.
 
-Kurulum adımları:
+1. Railway'de **New Project → Deploy from GitHub repo → px-engine** seçin.
+2. Aynı projeye **+ Create → Database → PostgreSQL** ekleyin.
+3. Uygulama servisinin **Variables** sekmesine tek bir değişken girin: `DATABASE_URL=${{Postgres.DATABASE_URL}}`.
+4. **Settings → Networking → Generate Domain** butonuna basın. Uygulamanın adresi otomatik olarak alan adından (`RAILWAY_PUBLIC_DOMAIN`) türetilir.
 
-1. Railway projesine **PostgreSQL** ve **Redis** ekleyin.
-2. Bu depodan bir servis oluşturun.
-3. Servise şu değişkenleri girin:
+İsteğe bağlı değişkenler:
 
-| Değişken | Değer |
+| Değişken | Ne zaman |
 |---|---|
-| `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` |
-| `REDIS_URL` | `${{Redis.REDIS_URL}}` |
-| `APP_URL` | `https://<servis-alan-adı>` |
-| `API_URL` | `https://<servis-alan-adı>/api` |
-| `PX_ENCRYPTION_KEY` | `openssl rand -base64 32` |
-| `SESSION_SECRET` | `openssl rand -hex 32` |
+| `PX_ENCRYPTION_KEY` | IdeaSoft API bilgilerini kaydetmeden önce **gerekli**. Değeri `openssl rand -base64 32` ile üretin. Yoksa panel bu adımı kilitler; anahtar şifreli verinin yanında saklanmaz. |
+| `REDIS_URL` | `${{Redis.REDIS_URL}}`. Kalıcı iş kuyruğu sağlar. Yoksa işler süreç içinde çalışır; yeniden başlatmada yarım kalan senkronizasyon "başarısız" işaretlenir. |
+| `SESSION_SECRET` | Yoksa ilk açılışta üretilip veritabanında saklanır. |
+| `ANTHROPIC_API_KEY`, `ICECAT_USERNAME` | AI danışman ve Icecat kaynağı için. |
 
-IdeaSoft'a girilecek dönüş adresi: `https://<servis-alan-adı>/api/integrations/ideasoft/callback`.
+IdeaSoft'a girilecek dönüş adresi: `https://<alan-adı>/api/integrations/ideasoft/callback`. Bu adres, panelde IdeaSoft sayfasında da gösterilir.
 
 ## Mimari
 

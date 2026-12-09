@@ -1,5 +1,6 @@
 import { Queue } from 'bullmq';
-import { env } from '../config/env.js';
+import { env, inProcessJobs } from '../config/env.js';
+import { logger } from '../lib/logger.js';
 import { createRedis } from '../lib/redis.js';
 
 export const QUEUE_NAME = 'px-jobs';
@@ -25,6 +26,16 @@ export function getQueue() {
 export async function enqueue(data: JobData, opts: { jobId?: string } = {}) {
   if (env.PX_INLINE_JOBS === '1') {
     if (inlineHandler) await inlineHandler(data);
+    return;
+  }
+  if (inProcessJobs) {
+    // Redis yok: iş aynı süreçte arka planda çalışır (istek beklemez).
+    setImmediate(() => {
+      import('./handlers.js')
+        .then(({ handleJob }) => handleJob(data))
+        .then(() => logger.info({ type: data.type }, 'job completed (in-process)'))
+        .catch((err) => logger.error({ type: data.type, err: (err as Error).message }, 'job failed (in-process)'));
+    });
     return;
   }
   await getQueue().add(data.type, data, {

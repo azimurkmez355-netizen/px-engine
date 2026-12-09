@@ -7,7 +7,7 @@ import { query } from '../../lib/http.js';
 import { getQueue } from '../../jobs/queue.js';
 import { activeAdapters, ADAPTERS } from '../sources/registry.js';
 import { advisorConfigured } from '../advisor/service.js';
-import { env } from '../../config/env.js';
+import { env, inProcessJobs, encryptionConfigured } from '../../config/env.js';
 import { createRedis } from '../../lib/redis.js';
 
 let pingClient: ReturnType<typeof createRedis> | null = null;
@@ -20,7 +20,9 @@ export async function systemHealth() {
   const db = await prisma.$queryRaw`SELECT 1`.then(() => true).catch(() => false);
   let redis = false;
   let workers = 0;
-  if (env.PX_INLINE_JOBS !== '1') {
+  if (inProcessJobs) {
+    workers = 1;
+  } else if (env.PX_INLINE_JOBS !== '1') {
     try {
       redis = (await pingRedis()) === 'PONG';
       workers = (await getQueue().getWorkers()).length;
@@ -31,6 +33,8 @@ export async function systemHealth() {
   return {
     database: db,
     redis,
+    jobMode: inProcessJobs ? 'in-process' : 'queue',
+    encryptionConfigured,
     workers,
     sourcesActive: activeAdapters().length,
     sourcesTotal: ADAPTERS.length,

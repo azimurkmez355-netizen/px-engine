@@ -6,7 +6,7 @@ import { body, idParam, params, query } from '../../lib/http.js';
 import { AppError, badRequest, conflict, notFound } from '../../lib/errors.js';
 import { encryptSecret, decryptSecret, hashToken, maskSecret, randomToken } from '../../lib/crypto.js';
 import { audit } from '../../lib/audit.js';
-import { env } from '../../config/env.js';
+import { env, encryptionConfigured } from '../../config/env.js';
 import { normalizeStoreDomain } from '../ideasoft/host.js';
 import { buildAuthorizeUrl, exchangeCode, redirectUri } from '../ideasoft/oauth.js';
 import { IdeasoftClient } from '../ideasoft/client.js';
@@ -62,6 +62,7 @@ export default async function storeRoutes(app: FastifyInstance) {
     requireOrg(req, 'stores:read');
     return {
       redirectUri: redirectUri(),
+      encryptionConfigured,
       requestedAccess: ideasoftConfig.requestedScopes,
       accessModeDefault: 'READ_ONLY',
       endpoints: {

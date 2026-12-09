@@ -623,3 +623,10 @@ model Notification {
 
   @@index([organizationId, createdAt])
 }
+
+/// Sistem düzeyi ayarlar (ör. ortam değişkeni verilmediğinde otomatik üretilen oturum imza anahtarı)
+model SystemSetting {
+  key       String   @id
+  value     String
+  createdAt DateTime @default(now())
+}
