@@ -1,0 +1,16 @@
+{
+  "name": "px-engine",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@10.28.0",
+  "scripts": {
+    "dev:api": "pnpm --filter @px/api dev",
+    "dev:worker": "pnpm --filter @px/api worker",
+    "dev:web": "pnpm --filter @px/web dev",
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "db:migrate": "pnpm --filter @px/api db:migrate",
+    "db:seed": "pnpm --filter @px/api db:seed"
+  }
+}

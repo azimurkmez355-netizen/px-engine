@@ -1,0 +1,625 @@
+// PX Engine — veri modeli
+// Kural: Kiracıya (organization) ait her tablo `organizationId` taşır ve tüm sorgular
+// bu alanla kapsamlanır. Global ürün bilgisi (GlobalProduct, Fact, Asset ...) kiracılar
+// arasında paylaşılabilir; fiyat/stok/müşteri gibi ticari veriler YALNIZCA StoreProduct'ta tutulur.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────────── Kimlik & kiracı ─────────────────────────────
+
+enum Role {
+  OWNER
+  ADMIN
+  EDITOR
+  ANALYST
+}
+
+model User {
+  id           String       @id @default(cuid())
+  email        String       @unique
+  name         String
+  passwordHash String
+  createdAt    DateTime     @default(now())
+  lastLoginAt  DateTime?
+  memberships  Membership[]
+  sessions     Session[]
+}
+
+model Session {
+  id             String   @id @default(cuid())
+  tokenHash      String   @unique
+  userId         String
+  organizationId String?
+  expiresAt      DateTime
+  ip             String?
+  userAgent      String?
+  createdAt      DateTime @default(now())
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Organization {
+  id            String         @id @default(cuid())
+  name          String
+  slug          String         @unique
+  createdAt     DateTime       @default(now())
+  memberships   Membership[]
+  invitations   Invitation[]
+  stores        Store[]
+  subscription  Subscription?
+  auditLogs     AuditLog[]
+  notifications Notification[]
+  brandSettings Json?
+}
+
+model Membership {
+  id             String       @id @default(cuid())
+  userId         String
+  organizationId String
+  role           Role
+  createdAt      DateTime     @default(now())
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, organizationId])
+  @@index([organizationId])
+}
+
+model Invitation {
+  id             String       @id @default(cuid())
+  organizationId String
+  email          String
+  role           Role
+  tokenHash      String       @unique
+  invitedById    String
+  expiresAt      DateTime
+  acceptedAt     DateTime?
+  revokedAt      DateTime?
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+}
+
+// ───────────────────────────── Abonelik ─────────────────────────────
+
+enum SubscriptionStatus {
+  NONE
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELED
+}
+
+/// Plan fiyatları ve limitleri kodda değil, veritabanında yönetilir.
+model Plan {
+  id           String         @id @default(cuid())
+  code         String         @unique
+  name         String
+  description  String
+  /// null = fiyat henüz belirlenmedi (satış ekibi tarafından girilecek)
+  priceMonthly Decimal?       @db.Decimal(12, 2)
+  currency     String         @default("TRY")
+  /// { maxProducts, maxStores, aiQuestionsPerMonth, maxUsers } — null = sınırsız
+  limits       Json
+  /// Etkin modül anahtarları: "tech_lab", "compare", "model_3d", "ar", "api", ...
+  features     String[]
+  isActive     Boolean        @default(true)
+  sortOrder    Int            @default(0)
+  subscriptions Subscription[]
+}
+
+model Subscription {
+  id               String             @id @default(cuid())
+  organizationId   String             @unique
+  planId           String
+  status           SubscriptionStatus @default(TRIALING)
+  currentPeriodEnd DateTime?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  organization     Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  plan             Plan               @relation(fields: [planId], references: [id])
+}
+
+// ───────────────────────────── Mağaza entegrasyonu ─────────────────────────────
+
+enum StorePlatform {
+  IDEASOFT
+}
+
+enum StoreEnvironment {
+  TEST
+  LIVE
+}
+
+enum StoreStatus {
+  PENDING_CREDENTIALS
+  AWAITING_AUTHORIZATION
+  CONNECTED
+  ERROR
+  DISCONNECTED
+}
+
+enum AccessMode {
+  READ_ONLY
+  READ_WRITE
+}
+
+model Store {
+  id                String           @id @default(cuid())
+  organizationId    String
+  name              String
+  platform          StorePlatform
+  /// Mağazanın kök alan adı, ör. "www.ustapazar.com" (şema ve yol olmadan)
+  domain            String
+  environment       StoreEnvironment @default(TEST)
+  status            StoreStatus      @default(PENDING_CREDENTIALS)
+  /// Varsayılan salt okunur. Yazma ancak ayrı yetkilendirme + onay ile açılabilir.
+  accessMode        AccessMode       @default(READ_ONLY)
+  writeApprovedAt   DateTime?
+  writeApprovedById String?
+  grantedScopes     String?
+  lastSyncAt        DateTime?
+  lastErrorCode     String?
+  /// Temizlenmiş (gizli bilgi içermeyen) hata mesajı
+  lastErrorMessage  String?
+  lastErrorAt       DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  organization      Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  credential        StoreCredential?
+  products          StoreProduct[]
+  syncRuns          SyncRun[]
+  oauthStates       OAuthState[]
+
+  @@unique([organizationId, platform, domain, environment])
+  @@index([organizationId])
+}
+
+/// Tüm alanlar AES-256-GCM ile şifrelenmiş olarak saklanır. API yanıtlarına asla dönmez.
+model StoreCredential {
+  id                    String    @id @default(cuid())
+  storeId               String    @unique
+  encClientId           String
+  encClientSecret       String
+  encAccessToken        String?
+  encRefreshToken       String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  keyVersion            Int       @default(1)
+  updatedAt             DateTime  @updatedAt
+  store                 Store     @relation(fields: [storeId], references: [id], onDelete: Cascade)
+}
+
+model OAuthState {
+  id        String    @id @default(cuid())
+  stateHash String    @unique
+  storeId   String
+  userId    String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  store     Store     @relation(fields: [storeId], references: [id], onDelete: Cascade)
+}
+
+enum SyncKind {
+  FULL
+  INCREMENTAL
+}
+
+enum SyncStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  PARTIAL
+  FAILED
+  CANCELED
+}
+
+model SyncRun {
+  id             String         @id @default(cuid())
+  organizationId String
+  storeId        String
+  kind           SyncKind       @default(FULL)
+  status         SyncStatus     @default(QUEUED)
+  triggeredById  String?
+  queuedAt       DateTime       @default(now())
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  pagesFetched   Int            @default(0)
+  totalReported  Int?
+  created        Int            @default(0)
+  updated        Int            @default(0)
+  unchanged      Int            @default(0)
+  failed         Int            @default(0)
+  markedMissing  Int            @default(0)
+  errorCode      String?
+  errorMessage   String?
+  store          Store          @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  errors         SyncRunError[]
+
+  @@index([organizationId, queuedAt])
+  @@index([storeId, queuedAt])
+}
+
+model SyncRunError {
+  id         String   @id @default(cuid())
+  syncRunId  String
+  externalId String?
+  message    String
+  createdAt  DateTime @default(now())
+  syncRun    SyncRun  @relation(fields: [syncRunId], references: [id], onDelete: Cascade)
+
+  @@index([syncRunId])
+}
+
+// ───────────────────────────── Mağaza ürünleri ─────────────────────────────
+
+enum PipelineStage {
+  IMPORTED
+  IDENTIFIED
+  MATCH_REVIEW
+  MATCHED
+  NO_MATCH
+  VERIFIED
+  EXPERIENCE_DRAFT
+  PUBLISHED
+}
+
+enum MatchStatus {
+  NOT_STARTED
+  NO_SOURCE_AVAILABLE
+  CANDIDATES_FOUND
+  MATCHED
+  NO_MATCH
+}
+
+enum GtinType {
+  GTIN8
+  UPC_A
+  EAN13
+  GTIN14
+}
+
+model StoreProduct {
+  id                String        @id @default(cuid())
+  organizationId    String
+  storeId           String
+  externalId        String
+  parentExternalId  String?
+  name              String
+  fullName          String?
+  sku               String?
+  barcode           String?
+  brandName         String?
+  brandExternalId   String?
+  categoryPath      String[]
+  description       String?
+  price             Decimal?      @db.Decimal(14, 4)
+  currency          String?
+  stockAmount       Decimal?      @db.Decimal(14, 4)
+  externalStatus    String?
+  images            Json          @default("[]")
+  /// Kaynak API yanıtında bulunan alan adları (desteklenmeyen alan varsayılmaz)
+  presentFields     String[]
+  raw               Json
+  contentHash       String
+  externalCreatedAt DateTime?
+  externalUpdatedAt DateTime?
+  firstSeenAt       DateTime      @default(now())
+  lastSeenAt        DateTime      @default(now())
+  /// Son tam senkronizasyonda kaynakta bulunamadıysa işaretlenir (silinmez)
+  missingAtSourceAt DateTime?
+
+  // Kimlik analizi (mağaza verisinden çıkarılan — doğrulanmış değildir)
+  detectedBrand     String?
+  detectedModel     String?
+  gtin              String?
+  gtinType          GtinType?
+  gtinValid         Boolean?
+  identityNotes     String[]
+
+  pipelineStage     PipelineStage @default(IMPORTED)
+  matchStatus       MatchStatus   @default(NOT_STARTED)
+  globalProductId   String?
+
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  store             Store          @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  globalProduct     GlobalProduct? @relation(fields: [globalProductId], references: [id])
+  changes           StoreProductChange[]
+  matchCandidates   MatchCandidate[]
+  experience        Experience?
+
+  @@unique([storeId, externalId])
+  @@index([organizationId, storeId])
+  @@index([organizationId, detectedBrand])
+  @@index([organizationId, pipelineStage])
+  @@index([gtin])
+}
+
+model StoreProductChange {
+  id             String       @id @default(cuid())
+  organizationId String
+  storeProductId String
+  syncRunId      String?
+  changedFields  String[]
+  before         Json
+  after          Json
+  createdAt      DateTime     @default(now())
+  storeProduct   StoreProduct @relation(fields: [storeProductId], references: [id], onDelete: Cascade)
+
+  @@index([storeProductId, createdAt])
+}
+
+// ───────────────────────────── Global ürün veritabanı (paylaşılan) ─────────────────────────────
+
+enum VerificationLevel {
+  MANUFACTURER_OFFICIAL
+  TRUSTED_PROVIDER
+  AI_INFERRED
+  UNVERIFIED
+}
+
+enum ConflictStatus {
+  NONE
+  CONFLICT
+  RESOLVED
+}
+
+model GlobalProduct {
+  id               String          @id @default(cuid())
+  brand            String
+  brandKey         String
+  model            String
+  modelKey         String
+  manufacturerCode String?
+  gtins            String[]
+  category         String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  variants         GlobalVariant[]
+  facts            Fact[]
+  assets           Asset[]
+  storeProducts    StoreProduct[]
+  compatFrom       CompatibilityRelation[] @relation("compatFrom")
+  compatTo         CompatibilityRelation[] @relation("compatTo")
+
+  @@unique([brandKey, modelKey])
+  @@index([gtins])
+}
+
+/// Aynı modelin ülke/paket/sipariş numarası varyantları ayrı tutulur.
+model GlobalVariant {
+  id              String        @id @default(cuid())
+  globalProductId String
+  label           String
+  region          String?
+  orderNumber     String?
+  gtin            String?
+  packageContents String?
+  globalProduct   GlobalProduct @relation(fields: [globalProductId], references: [id], onDelete: Cascade)
+  facts           Fact[]
+
+  @@unique([globalProductId, label])
+}
+
+enum SourceKind {
+  MANUFACTURER_SITE
+  MANUFACTURER_API
+  GS1
+  LICENSED_PROVIDER
+  DOCUMENT_SOURCE
+}
+
+enum SourceAccessStatus {
+  NOT_CONFIGURED
+  ACTIVE
+  ERROR
+  DISABLED
+}
+
+model DataSource {
+  id                   String             @id @default(cuid())
+  key                  String             @unique
+  name                 String
+  kind                 SourceKind
+  connectionMethod     String
+  accessStatus         SourceAccessStatus @default(NOT_CONFIGURED)
+  usagePermission      String
+  licenseNotes         String?
+  dataFields           String[]
+  brands               String[]
+  refreshIntervalHours Int                @default(168)
+  lastCheckedAt        DateTime?
+  lastError            String?
+  facts                Fact[]
+}
+
+model Fact {
+  id                String            @id @default(cuid())
+  globalProductId   String
+  variantId         String?
+  key               String
+  label             String
+  value             String
+  unit              String?
+  verificationLevel VerificationLevel
+  sourceId          String?
+  sourceName        String
+  sourceType        String
+  sourceUrl         String?
+  checkedAt         DateTime
+  conflictStatus    ConflictStatus    @default(NONE)
+  createdAt         DateTime          @default(now())
+  globalProduct     GlobalProduct     @relation(fields: [globalProductId], references: [id], onDelete: Cascade)
+  variant           GlobalVariant?    @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  source            DataSource?       @relation(fields: [sourceId], references: [id])
+
+  @@index([globalProductId, key])
+}
+
+enum AssetType {
+  IMAGE
+  MODEL_3D
+  MANUAL
+  DRAWING
+  EXPLODED_VIEW
+  CAD
+  DATASHEET
+  VIDEO
+}
+
+model Asset {
+  id                     String            @id @default(cuid())
+  globalProductId        String
+  type                   AssetType
+  format                 String
+  url                    String?
+  storageKey             String?
+  sourceName             String
+  sourceUrl              String?
+  license                String
+  licenseAllowsRepublish Boolean           @default(false)
+  /// Fotoğraftan AI ile üretilmiş yaklaşık modeller true olarak işaretlenir
+  isApproximate          Boolean           @default(false)
+  verificationLevel      VerificationLevel
+  createdAt              DateTime          @default(now())
+  globalProduct          GlobalProduct     @relation(fields: [globalProductId], references: [id], onDelete: Cascade)
+}
+
+enum CompatibilityKind {
+  ACCESSORY
+  SPARE_PART
+  USED_WITH
+  SERIES
+}
+
+model CompatibilityRelation {
+  id                String            @id @default(cuid())
+  fromId            String
+  toId              String
+  kind              CompatibilityKind
+  criteria          String?
+  verificationLevel VerificationLevel
+  sourceName        String
+  sourceUrl         String?
+  checkedAt         DateTime
+  from              GlobalProduct     @relation("compatFrom", fields: [fromId], references: [id], onDelete: Cascade)
+  to                GlobalProduct     @relation("compatTo", fields: [toId], references: [id], onDelete: Cascade)
+
+  @@unique([fromId, toId, kind])
+}
+
+enum CandidateStatus {
+  PROPOSED
+  ACCEPTED
+  REJECTED
+}
+
+model MatchCandidate {
+  id              String          @id @default(cuid())
+  organizationId  String
+  storeProductId  String
+  globalProductId String?
+  sourceKey       String
+  title           String
+  brand           String?
+  model           String?
+  gtin            String?
+  region          String?
+  score           Float
+  signals         Json
+  status          CandidateStatus @default(PROPOSED)
+  decidedById     String?
+  decidedAt       DateTime?
+  createdAt       DateTime        @default(now())
+  storeProduct    StoreProduct    @relation(fields: [storeProductId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, status])
+}
+
+// ───────────────────────────── Deneyimler & analitik ─────────────────────────────
+
+enum ExperienceStatus {
+  DRAFT
+  IN_REVIEW
+  APPROVED
+  PUBLISHED
+}
+
+model Experience {
+  id             String           @id @default(cuid())
+  organizationId String
+  storeProductId String           @unique
+  status         ExperienceStatus @default(DRAFT)
+  moduleOrder    String[]
+  theme          Json?
+  publicSlug     String           @unique
+  publishedAt    DateTime?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  storeProduct   StoreProduct     @relation(fields: [storeProductId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, status])
+}
+
+model AnalyticsEvent {
+  id             String   @id @default(cuid())
+  organizationId String
+  experienceId   String
+  type           String
+  sessionKey     String?
+  meta           Json?
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([experienceId, type])
+}
+
+// ───────────────────────────── Operasyon ─────────────────────────────
+
+model AuditLog {
+  id             String        @id @default(cuid())
+  organizationId String?
+  userId         String?
+  action         String
+  targetType     String?
+  targetId       String?
+  meta           Json?
+  ip             String?
+  createdAt      DateTime      @default(now())
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+}
+
+enum NotificationLevel {
+  INFO
+  SUCCESS
+  WARNING
+  ERROR
+}
+
+model Notification {
+  id             String            @id @default(cuid())
+  organizationId String
+  level          NotificationLevel
+  title          String
+  body           String
+  link           String?
+  readAt         DateTime?
+  createdAt      DateTime          @default(now())
+  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+}
