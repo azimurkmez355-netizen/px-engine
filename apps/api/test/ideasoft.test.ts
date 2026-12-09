@@ -187,6 +187,38 @@ describe('custom domain redirect', () => {
   });
 });
 
+describe('custom domain via panel init script', () => {
+  it('reads the real host from /admin-app/init (UstaPazar style) and keeps the approval parameters', async () => {
+    // www.ustapazar.com gibi: /panel/auth 200 döner, ama panelin başlangıç betiği asıl adrese yalnızca yolu taşır.
+    const custom = http.createServer((req, res) => {
+      if (req.url === '/admin-app/init') {
+        res.writeHead(200, { 'content-type': 'application/javascript' });
+        return res.end(`if(location.hostname != '${mock.domain}'){ window.location.href = location.protocol + '//${mock.domain}' + location.pathname; }`);
+      }
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end('<html></html>');
+    });
+    await new Promise<void>((r) => custom.listen(0, '127.0.0.1', r));
+    const customDomain = `127.0.0.1:${(custom.address() as AddressInfo).port}`;
+    try {
+      const { agent } = await registerUser(app);
+      const s = await agent.req('POST', '/stores', { name: 'Betikle yönlenen mağaza', domain: customDomain, environment: 'TEST' });
+      // Daha önce yanlış adres saklanmış olsa bile onayda yeniden bulunur.
+      await prisma.store.update({ where: { id: s.body.id }, data: { apiHost: customDomain } });
+      await agent.req('PUT', `/stores/${s.body.id}/credentials`, { clientId: 'client-abc-123', clientSecret: 'secret-xyz' });
+      const start = await agent.req('POST', `/stores/${s.body.id}/test`, { authorizeIfNeeded: true });
+      expect(start.status).toBe(202);
+      const url = new URL(start.body.authorizeUrl);
+      expect(url.host).toBe(mock.domain);
+      expect(url.searchParams.get('client_id')).toBe('client-abc-123');
+      const store = await prisma.store.findUniqueOrThrow({ where: { id: s.body.id } });
+      expect(store.apiHost).toBe(mock.domain);
+    } finally {
+      await new Promise<void>((r) => custom.close(() => r()));
+    }
+  });
+});
+
 describe('catalog sync', () => {
   it('imports all pages, de-duplicates on re-sync, tracks changes and missing products', async () => {
     const { agent } = await registerUser(app);

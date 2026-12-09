@@ -58,7 +58,8 @@ async function startAuthorization(store: { id: string; organizationId: string; d
   });
   await audit({ organizationId: store.organizationId, userId, action: 'store.oauth_started', targetType: 'store', targetId: store.id });
   // Özel alan adı asıl IdeaSoft adresine yönleniyorsa parametreler düşer; izin adresi asıl alan adıyla kurulur.
-  const host = await apiHostFor(store);
+  // Her onayda yeniden bulunur: önceden yanlış saklanmış adres (ör. www.ustapazar.com) kendiliğinden düzelir.
+  const host = await apiHostFor(store, true);
   return { authorizeUrl: buildAuthorizeUrl(host, decryptSecret(cred.encClientId), state) };
 }
 
