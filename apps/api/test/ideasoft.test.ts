@@ -18,6 +18,7 @@ afterAll(async () => {
 beforeEach(() => {
   mock.state.products = [];
   mock.state.failProductsWith = undefined;
+  mock.state.refreshError = undefined;
   mock.state.rateLimitOnce = false;
   mock.state.expireTokenOnce = false;
 });
@@ -30,9 +31,12 @@ async function connectedStore(agent: Agent, environment: 'TEST' | 'LIVE' = 'TEST
   const c = await agent.req('PUT', `/stores/${s.body.id}/credentials`, { clientId: 'client-abc-123', clientSecret: 'secret-xyz' });
   expect(c.status).toBe(200);
   expect(c.body.status).toBe('AWAITING_AUTHORIZATION');
-  const start = await agent.req('POST', `/stores/${s.body.id}/oauth/start`);
+  const start = await agent.req('POST', `/stores/${s.body.id}/test`, { authorizeIfNeeded: true });
+  expect(start.status).toBe(202);
+  expect(start.body.ok).toBe(false);
+  expect(start.raw).not.toContain('secret-xyz');
   const url = new URL(start.body.authorizeUrl);
-  expect(url.pathname).toBe('/admin/user/auth');
+  expect(url.pathname).toBe('/panel/auth');
   expect(url.searchParams.get('response_type')).toBe('code');
   expect(url.searchParams.get('redirect_uri')).toBe('http://localhost:4000/integrations/ideasoft/callback');
   const state = url.searchParams.get('state')!;
@@ -43,6 +47,62 @@ async function connectedStore(agent: Agent, environment: 'TEST' | 'LIVE' = 'TEST
 }
 
 describe('IdeaSoft connection', () => {
+  it('reuses the existing grant after saving unchanged credentials and verifies the product list', async () => {
+    const { agent } = await registerUser(app);
+    const id = await connectedStore(agent);
+    const saved = await agent.req('PUT', `/stores/${id}/credentials`, { clientId: 'client-abc-123', clientSecret: 'secret-xyz' });
+    expect(saved.body).toMatchObject({ status: 'CONNECTED', credentials: { hasAccessToken: true, hasRefreshToken: true } });
+    const before = mock.state.requests.length;
+    mock.state.products = [ideasoftProduct(1)];
+    const result = await agent.req('POST', `/stores/${id}/test`, { authorizeIfNeeded: true });
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ ok: true, totalReported: 1 });
+    expect(result.body).not.toHaveProperty('authorizeUrl');
+    expect(mock.state.requests.slice(before)).toMatchObject([{ method: 'GET', path: expect.stringContaining('/admin-api/products?') }]);
+  });
+
+  it('clears old grants and pending callbacks when credentials change', async () => {
+    const { agent } = await registerUser(app);
+    const id = await connectedStore(agent);
+    const old = await agent.req('POST', `/stores/${id}/oauth/start`);
+    const state = new URL(old.body.authorizeUrl).searchParams.get('state');
+    const saved = await agent.req('PUT', `/stores/${id}/credentials`, { clientId: 'client-abc-123', clientSecret: 'changed-secret' });
+    expect(saved.body).toMatchObject({ status: 'AWAITING_AUTHORIZATION', credentials: { hasAccessToken: false, hasRefreshToken: false } });
+    const cb = await agent.req('GET', `/integrations/ideasoft/callback?code=c&state=${state}`);
+    expect(cb.headers.location).toContain('INVALID_STATE');
+    const plain = await agent.req('POST', `/stores/${id}/test`);
+    expect(plain.status).toBe(409);
+    expect(plain.body.error.code).toBe('IDEASOFT_NOT_CONNECTED');
+    expect((await agent.req('POST', `/stores/${id}/sync`)).status).toBe(409);
+  });
+
+  it('uses a saved refresh token without requesting approval again', async () => {
+    const { agent } = await registerUser(app);
+    const id = await connectedStore(agent);
+    await prisma.storeCredential.update({ where: { storeId: id }, data: { encAccessToken: null } });
+    const result = await agent.req('POST', `/stores/${id}/test`, { authorizeIfNeeded: true });
+    expect(result.status).toBe(200);
+    expect(result.body.ok).toBe(true);
+    expect(mock.state.tokenCalls.at(-1)?.grant_type).toBe('refresh_token');
+  });
+
+  it('requests approval only for an invalid grant, never for a temporary refresh error', async () => {
+    const { agent } = await registerUser(app);
+    const id = await connectedStore(agent);
+    await prisma.storeCredential.update({ where: { storeId: id }, data: { accessTokenExpiresAt: new Date(0) } });
+    mock.state.refreshError = 'server_error';
+    const outage = await agent.req('POST', `/stores/${id}/test`, { authorizeIfNeeded: true });
+    expect(outage.status).toBe(502);
+    expect(outage.body.error.code).toBe('IDEASOFT_UPSTREAM_ERROR');
+    expect(outage.body).not.toHaveProperty('authorizeUrl');
+    mock.state.refreshError = 'invalid_grant';
+    const expired = await agent.req('POST', `/stores/${id}/test`, { authorizeIfNeeded: true });
+    expect(expired.status).toBe(202);
+    expect(expired.body.ok).toBe(false);
+    expect(new URL(expired.body.authorizeUrl).pathname).toBe('/panel/auth');
+    expect((await agent.req('POST', `/stores/${id}/sync`)).status).toBe(409);
+  });
+
   it('never returns credentials or tokens to the client', async () => {
     const { agent } = await registerUser(app);
     const id = await connectedStore(agent);
@@ -188,7 +248,7 @@ describe('catalog sync', () => {
     const notes = await agent.req('GET', '/org/notifications');
     expect(notes.body.items[0].level).toBe('ERROR');
     // Bağlantı testi de aynı hatayı anlaşılır biçimde döndürür
-    const test = await agent.req('POST', `/stores/${id}/test`);
+    const test = await agent.req('POST', `/stores/${id}/test`, { authorizeIfNeeded: true });
     expect(test.status).toBe(502);
     expect(test.body.error.code).toBe('IDEASOFT_PERMISSION_DENIED');
   });

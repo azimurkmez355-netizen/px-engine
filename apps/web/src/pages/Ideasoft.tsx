@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Copy, ExternalLink, KeyRound, Lock, Plug, Plus, RefreshCw, ShieldCheck, Zap, Ban } from 'lucide-react';
+import { Check, Copy, KeyRound, Lock, Plug, Plus, RefreshCw, ShieldCheck, Zap, Ban } from 'lucide-react';
 import { ApiError, get, post, put } from '../lib/api';
 import { useSession } from '../lib/session';
 import { useToast } from '../lib/toast';
@@ -12,6 +12,8 @@ import {
 import { duration, fmtDateTime, fmtNum, relTime } from '../lib/format';
 import { IDEASOFT_RESULT, RUN_STATUS, STORE_STATUS } from '../lib/labels';
 import type { Store, SyncRun } from '../lib/types';
+
+type ConnectionTest = { ok: true; latencyMs: number } | { ok: false; authorizeUrl: string };
 
 interface Info {
   redirectUri: string;
@@ -59,7 +61,7 @@ export function AddStoreModal({ open, onClose }: { open: boolean; onClose: () =>
       open={open}
       onClose={onClose}
       title="IdeaSoft mağazası ekle"
-      description="Mağaza ekleme hiçbir bağlantı kurmaz. Bağlantı, API bilgileri girilip mağaza panelinden yetki verildiğinde kurulur."
+      description="Mağazayı ekledikten sonra API bilgilerini kaydedip bağlantıyı test edebilirsiniz."
       footer={<><Button onClick={onClose}>Vazgeç</Button><Button variant="primary" loading={m.isPending} onClick={() => m.mutate()}>Mağazayı ekle</Button></>}
     >
       <div className="space-y-4">
@@ -106,10 +108,9 @@ function CredentialsForm({ store, onDone }: { store: Store; onDone: () => void }
   const [f, setF] = useState({ clientId: '', clientSecret: '' });
   const m = useMutation({
     mutationFn: () => put(`/stores/${store.id}/credentials`, f),
-    onSuccess: () => {
+    onSuccess: async () => {
       setF({ clientId: '', clientSecret: '' });
-      qc.invalidateQueries({ queryKey: ['stores'] });
-      toast('ok', 'API bilgileri şifrelenerek kaydedildi.');
+      await qc.invalidateQueries({ queryKey: ['stores'] });
       onDone();
     },
     onError: (e: ApiError) => toast('bad', e.message),
@@ -118,7 +119,7 @@ function CredentialsForm({ store, onDone }: { store: Store; onDone: () => void }
     <form className="grid max-w-xl gap-3" onSubmit={(e) => { e.preventDefault(); m.mutate(); }}>
       <Field label="Client ID"><Input autoComplete="off" required value={f.clientId} onChange={(e) => setF({ ...f, clientId: e.target.value })} /></Field>
       <Field label="Client Secret" hint="Sunucuda AES-256-GCM ile şifrelenir; bir daha görüntülenmez, loglara yazılmaz."><Input type="password" autoComplete="new-password" required value={f.clientSecret} onChange={(e) => setF({ ...f, clientSecret: e.target.value })} /></Field>
-      <div><Button type="submit" variant="primary" loading={m.isPending} icon={<Lock className="size-3.5" />}>Güvenli kaydet</Button></div>
+      <div><Button type="submit" variant="primary" loading={m.isPending} icon={<Lock className="size-3.5" />}>Kaydet ve test et</Button></div>
     </form>
   );
 }
@@ -173,14 +174,20 @@ function StorePanel({ store, info }: { store: Store; info: Info | undefined }) {
     if (!active) qc.invalidateQueries({ queryKey: ['stores'] });
   }, [active, qc]);
 
-  const authorize = useMutation({
-    mutationFn: () => post<{ authorizeUrl: string }>(`/stores/${store.id}/oauth/start`),
-    onSuccess: (r) => { window.location.href = r.authorizeUrl; },
-    onError: (e: ApiError) => toast('bad', e.message),
-  });
+  const [params, setParams] = useSearchParams();
   const test = useMutation({
-    mutationFn: () => post<{ ok: boolean; latencyMs: number; totalReported: number | null; sampleFields: string[] }>(`/stores/${store.id}/test`),
-    onSuccess: (r) => { toast('ok', `Bağlantı başarılı (${r.latencyMs} ms).`); qc.invalidateQueries({ queryKey: ['stores'] }); },
+    mutationFn: () => post<ConnectionTest>(`/stores/${store.id}/test`, { authorizeIfNeeded: true }),
+    onMutate: () => {
+      if (params.has('result')) setParams({}, { replace: true });
+    },
+    onSuccess: (r) => {
+      if (!r.ok) {
+        window.location.assign(r.authorizeUrl);
+        return;
+      }
+      toast('ok', `Bağlantı başarılı (${r.latencyMs} ms).`);
+      qc.invalidateQueries({ queryKey: ['stores'] });
+    },
     onError: (e: ApiError) => { toast('bad', e.message); qc.invalidateQueries({ queryKey: ['stores'] }); },
   });
   const sync = useMutation({
@@ -194,8 +201,8 @@ function StorePanel({ store, info }: { store: Store; info: Info | undefined }) {
   });
 
   const hasCreds = store.credentials.hasClientCredentials;
-  const authorized = store.credentials.hasAccessToken;
-  const connected = store.status === 'CONNECTED';
+  const canTest = hasCreds && !editCreds;
+  const connected = canTest && store.status === 'CONNECTED';
   const synced = !!store.lastSyncAt;
 
   return (
@@ -210,7 +217,7 @@ function StorePanel({ store, info }: { store: Store; info: Info | undefined }) {
         <Card pad={false}>
           <CardHeader
             title="Bağlantı kurulumu"
-            description="Her adım gerçek API çağrısıyla doğrulanır. Bağlantı başarılı görünmeden önce mağazadan bir ürün okunur."
+            description="Bağlantıyı doğrulamak için mağazanızın ürün listesine salt okunur bir istek gönderilir."
           />
           <div className="px-5 py-5">
             <Step n={1} title="Mağaza kaydı" state="done">
@@ -221,7 +228,7 @@ function StorePanel({ store, info }: { store: Store; info: Info | undefined }) {
               {hasCreds && !editCreds ? (
                 <div className="flex flex-wrap items-center gap-3 text-[12.5px] text-muted">
                   <span>Client ID <Mono>{store.credentials.clientIdMasked}</Mono> · şifreli saklanıyor</span>
-                  {manage && <Button size="sm" variant="ghost" onClick={() => setEditCreds(true)}>Değiştir</Button>}
+                  {manage && <Button size="sm" variant="ghost" disabled={test.isPending} onClick={() => setEditCreds(true)}>Değiştir</Button>}
                 </div>
               ) : manage ? (
                 <div className="space-y-3">
@@ -233,35 +240,28 @@ function StorePanel({ store, info }: { store: Store; info: Info | undefined }) {
                     <Callout tone="warn" title="Sunucuda şifreleme anahtarı tanımlı değil">
                       API bilgileri şifrelenmeden saklanmayacağı için bu adım kapalı. Railway'de servisin Variables bölümüne <code>PX_ENCRYPTION_KEY</code> ekleyin (değer: <code>openssl rand -base64 32</code> çıktısı); servis yeniden başladığında bu form açılır.
                     </Callout>
-                  ) : <CredentialsForm store={store} onDone={() => setEditCreds(false)} />}
+                  ) : <CredentialsForm store={store} onDone={() => { setEditCreds(false); test.mutate(); }} />}
+                  {editCreds && <Button size="sm" variant="ghost" onClick={() => setEditCreds(false)}>Vazgeç</Button>}
                 </div>
               ) : (
                 <div className="text-[12.5px] text-muted">API bilgilerini yalnızca sahip ve yöneticiler girebilir.</div>
               )}
             </Step>
 
-            <Step n={3} title="Mağaza yetkilendirmesi (OAuth2)" state={authorized ? 'done' : hasCreds ? (store.status === 'ERROR' ? 'error' : 'current') : 'todo'}>
-              {hasCreds && (
+            <Step n={3} title="Bağlantı testi" state={!canTest ? 'todo' : connected ? 'done' : store.status === 'ERROR' && !test.isPending ? 'error' : 'current'}>
+              {canTest && manage && (
                 <div className="flex flex-wrap items-center gap-2">
-                  {manage && (
-                    <Button variant={authorized ? 'secondary' : 'primary'} size="sm" loading={authorize.isPending} onClick={() => authorize.mutate()} icon={<ExternalLink className="size-3.5" />}>
-                      {authorized ? 'Yeniden yetkilendir' : 'IdeaSoft ile yetkilendir'}
-                    </Button>
+                  <Button variant={connected ? 'secondary' : 'primary'} size="sm" loading={test.isPending} onClick={() => test.mutate()} icon={<Zap className="size-3.5" />}>
+                    {test.isPending ? 'Test ediliyor…' : 'Bağlantıyı test et'}
+                  </Button>
+                  {!connected && (
+                    <span className="text-[12.5px] text-muted">Gerekirse IdeaSoft onay ekranı açılır. Onaydan sonra test otomatik tamamlanır.</span>
                   )}
-                  <span className="text-[12.5px] text-muted">
-                    {authorized ? `Erişim anahtarı geçerlilik: ${fmtDateTime(store.credentials.accessTokenExpiresAt)}` : 'Mağaza paneline yönlendirilirsiniz; onay sonrası buraya dönülür.'}
-                  </span>
                 </div>
               )}
             </Step>
 
-            <Step n={4} title="Bağlantı testi" state={connected ? 'done' : authorized ? (store.status === 'ERROR' ? 'error' : 'current') : 'todo'}>
-              {authorized && manage && (
-                <Button size="sm" loading={test.isPending} onClick={() => test.mutate()} icon={<Zap className="size-3.5" />}>Bağlantıyı test et</Button>
-              )}
-            </Step>
-
-            <Step n={5} title="Katalog senkronizasyonu" state={synced && connected ? 'done' : connected ? 'current' : 'todo'}>
+            <Step n={4} title="Katalog senkronizasyonu" state={synced && connected ? 'done' : connected ? 'current' : 'todo'}>
               {connected && (
                 <div className="space-y-3">
                   {active ? (
@@ -378,7 +378,7 @@ export function IdeasoftPage() {
       <PageHeader
         eyebrow="Entegrasyonlar"
         title="IdeaSoft"
-        description="IdeaSoft mağazanızı OAuth2 ile salt okunur olarak bağlayın; ürün kataloğu sayfalanarak içe aktarılır ve değişiklikler takip edilir."
+        description="IdeaSoft mağazanızın bağlantısını test edin ve ürün kataloğunuzu salt okunur olarak içe aktarın."
         actions={can(['OWNER', 'ADMIN']) && <Button variant="primary" icon={<Plus className="size-3.5" />} onClick={() => setAdding(true)}>Mağaza ekle</Button>}
       />
 
@@ -386,7 +386,7 @@ export function IdeasoftPage() {
         <div className="mb-6">
           {result === 'connected' ? (
             <Callout tone="ok" title="Mağaza bağlandı" action={<Button size="sm" variant="ghost" onClick={() => setParams({})}>Kapat</Button>}>
-              Yetkilendirme tamamlandı ve mağazadan örnek ürün okunarak erişim doğrulandı.
+              Bağlantı testi başarılı. Mağazanızın ürün listesine erişim doğrulandı.
             </Callout>
           ) : (
             <Callout tone="bad" title="Bağlantı tamamlanamadı" action={<Button size="sm" variant="ghost" onClick={() => setParams({})}>Kapat</Button>}>
@@ -429,7 +429,7 @@ export function IdeasoftPage() {
                 <Badge tone={selected.environment === 'LIVE' ? 'bad' : 'neutral'}>{selected.environment === 'LIVE' ? 'Canlı ortam' : 'Test ortamı'}</Badge>
                 <span className="text-[12.5px] text-muted">{selected.domain}</span>
               </div>
-              <StorePanel store={selected} info={info.data} />
+              <StorePanel key={selected.id} store={selected} info={info.data} />
             </>
           )}
         </>

@@ -1,13 +1,6 @@
-/**
- * IdeaSoft uç nokta yapılandırması.
- *
- * ÖNEMLİ: Bu yollar IdeaSoft'un OAuth2 + Admin API yapısına göre tanımlanmıştır ancak
- * geliştirme ortamından resmî dokümantasyona (apidoc.ideasoft.dev) erişilemediği için
- * gerçek mağaza bilgileri geldiğinde doğrulanmalıdır. Her biri ortam değişkeniyle
- * kod değişikliği olmadan geçersiz kılınabilir.
- */
+/** https://ideasoft.dev/tr/getting-started/authentication */
 export const ideasoftConfig = {
-  authorizePath: process.env.IDEASOFT_AUTHORIZE_PATH ?? '/admin/user/auth',
+  authorizePath: process.env.IDEASOFT_AUTHORIZE_PATH ?? '/panel/auth',
   tokenPath: process.env.IDEASOFT_TOKEN_PATH ?? '/oauth/v2/token',
   apiBasePath: process.env.IDEASOFT_API_BASE_PATH ?? '/admin-api',
   productsPath: process.env.IDEASOFT_PRODUCTS_PATH ?? '/products',

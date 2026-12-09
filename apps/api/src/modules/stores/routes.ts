@@ -4,7 +4,7 @@ import { prisma } from '../../lib/prisma.js';
 import { requireOrg, requireUser } from '../../lib/auth.js';
 import { body, idParam, params, query } from '../../lib/http.js';
 import { AppError, badRequest, conflict, notFound } from '../../lib/errors.js';
-import { encryptSecret, decryptSecret, hashToken, maskSecret, randomToken } from '../../lib/crypto.js';
+import { encryptSecret, decryptSecret, hashToken, maskSecret, randomToken, safeEqual } from '../../lib/crypto.js';
 import { audit } from '../../lib/audit.js';
 import { env, encryptionConfigured } from '../../config/env.js';
 import { normalizeStoreDomain } from '../ideasoft/host.js';
@@ -49,6 +49,27 @@ async function ownedStore(orgId: string, id: string) {
   return s;
 }
 
+async function startAuthorization(store: { id: string; organizationId: string; domain: string }, userId: string) {
+  const cred = await prisma.storeCredential.findUnique({ where: { storeId: store.id }, select: { encClientId: true } });
+  if (!cred) throw badRequest('Önce IdeaSoft API Client ID ve Client Secret bilgilerini girin');
+  const state = randomToken();
+  await prisma.oAuthState.create({
+    data: { stateHash: hashToken(state), storeId: store.id, userId, expiresAt: new Date(Date.now() + 10 * 60_000) },
+  });
+  await audit({ organizationId: store.organizationId, userId, action: 'store.oauth_started', targetType: 'store', targetId: store.id });
+  return { authorizeUrl: buildAuthorizeUrl(store.domain, decryptSecret(cred.encClientId), state) };
+}
+
+async function verifyConnection(storeId: string) {
+  const client = await IdeasoftClient.forStore(storeId);
+  const page = await client.listProducts(1, 1);
+  await prisma.store.update({
+    where: { id: storeId },
+    data: { status: 'CONNECTED', lastErrorCode: null, lastErrorMessage: null, lastErrorAt: null },
+  });
+  return page;
+}
+
 function ideasoftToApp(e: unknown): AppError {
   if (e instanceof IdeasoftError) {
     const status = e.code === 'READ_ONLY_VIOLATION' ? 403 : e.code === 'NOT_CONNECTED' ? 409 : 502;
@@ -72,8 +93,7 @@ export default async function storeRoutes(app: FastifyInstance) {
         pageSize: ideasoftConfig.pageSize,
         minRequestIntervalMs: ideasoftConfig.minRequestIntervalMs,
       },
-      endpointVerification:
-        'Uç nokta yolları IdeaSoft OAuth2 / Admin API yapısına göre tanımlandı; ilk gerçek bağlantıda resmî dokümantasyonla doğrulanmalıdır.',
+      endpointVerification: 'Bağlantı testi, ürün listesini salt okunur bir istekle kontrol eder.',
       errorHelp: IDEASOFT_ERROR_HELP,
     };
   });
@@ -138,6 +158,12 @@ export default async function storeRoutes(app: FastifyInstance) {
       req,
       z.object({ clientId: z.string().trim().min(4).max(500), clientSecret: z.string().trim().min(4).max(1000) }),
     );
+    // Aynı uygulama bilgilerini tekrar kaydetmek mevcut erişimi sıfırlamamalı.
+    const current = await prisma.storeCredential.findUnique({ where: { storeId: id } });
+    if (current && safeEqual(decryptSecret(current.encClientId), input.clientId)
+      && safeEqual(decryptSecret(current.encClientSecret), input.clientSecret)) {
+      return storeView(id);
+    }
     const data = {
       encClientId: encryptSecret(input.clientId),
       encClientSecret: encryptSecret(input.clientSecret),
@@ -146,11 +172,14 @@ export default async function storeRoutes(app: FastifyInstance) {
       accessTokenExpiresAt: null,
       refreshTokenExpiresAt: null,
     };
-    await prisma.storeCredential.upsert({ where: { storeId: id }, create: { storeId: id, ...data }, update: data });
-    await prisma.store.update({
-      where: { id },
-      data: { status: 'AWAITING_AUTHORIZATION', lastErrorCode: null, lastErrorMessage: null, grantedScopes: null },
-    });
+    await prisma.$transaction([
+      prisma.storeCredential.upsert({ where: { storeId: id }, create: { storeId: id, ...data }, update: data }),
+      prisma.oAuthState.deleteMany({ where: { storeId: id, usedAt: null } }),
+      prisma.store.update({
+        where: { id },
+        data: { status: 'AWAITING_AUTHORIZATION', lastErrorCode: null, lastErrorMessage: null, lastErrorAt: null, grantedScopes: null },
+      }),
+    ]);
     await audit({ organizationId: orgId, userId, action: 'store.credentials_updated', targetType: 'store', targetId: id });
     return storeView(id);
   });
@@ -159,14 +188,7 @@ export default async function storeRoutes(app: FastifyInstance) {
     const { orgId, userId } = requireOrg(req, 'stores:manage');
     const { id } = params(req, idParam);
     const store = await ownedStore(orgId, id);
-    const cred = await prisma.storeCredential.findUnique({ where: { storeId: id } });
-    if (!cred) throw badRequest('Önce IdeaSoft API Client ID ve Client Secret bilgilerini girin');
-    const state = randomToken();
-    await prisma.oAuthState.create({
-      data: { stateHash: hashToken(state), storeId: id, userId, expiresAt: new Date(Date.now() + 10 * 60_000) },
-    });
-    await audit({ organizationId: orgId, userId, action: 'store.oauth_started', targetType: 'store', targetId: id });
-    return { authorizeUrl: buildAuthorizeUrl(store.domain, decryptSecret(cred.encClientId), state) };
+    return startAuthorization(store, userId);
   });
 
   // IdeaSoft OAuth dönüşü — tarayıcı yönlendirmesi
@@ -198,13 +220,7 @@ export default async function storeRoutes(app: FastifyInstance) {
     }
     try {
       await exchangeCode(st.storeId, q.code);
-      // Erişimi gerçek bir okuma isteğiyle doğrula — başarılı sayılmadan önce
-      const client = await IdeasoftClient.forStore(st.storeId);
-      await client.listProducts(1, 1);
-      await prisma.store.update({
-        where: { id: st.storeId },
-        data: { status: 'CONNECTED', lastErrorCode: null, lastErrorMessage: null, lastErrorAt: null },
-      });
+      await verifyConnection(st.storeId);
       await audit({ organizationId: st.store.organizationId, userId: user.userId, action: 'store.connected', targetType: 'store', targetId: st.storeId });
       return back(st.storeId, 'connected');
     } catch (e) {
@@ -217,15 +233,14 @@ export default async function storeRoutes(app: FastifyInstance) {
     }
   });
 
-  app.post('/stores/:id/test', async (req) => {
+  app.post('/stores/:id/test', async (req, reply) => {
     const { orgId, userId } = requireOrg(req, 'stores:manage');
     const { id } = params(req, idParam);
-    await ownedStore(orgId, id);
+    const store = await ownedStore(orgId, id);
+    const input = body(req, z.object({ authorizeIfNeeded: z.boolean().optional() }).optional());
     const started = Date.now();
     try {
-      const client = await IdeasoftClient.forStore(id);
-      const page = await client.listProducts(1, 1);
-      await prisma.store.update({ where: { id }, data: { status: 'CONNECTED', lastErrorCode: null, lastErrorMessage: null, lastErrorAt: null } });
+      const page = await verifyConnection(id);
       await audit({ organizationId: orgId, userId, action: 'store.connection_tested', targetType: 'store', targetId: id, meta: { ok: true } });
       return { ok: true, latencyMs: Date.now() - started, totalReported: page.total, sampleFields: page.items[0] ? Object.keys(page.items[0]).sort() : [] };
     } catch (e) {
@@ -240,6 +255,11 @@ export default async function storeRoutes(app: FastifyInstance) {
             lastErrorAt: new Date(),
           },
         });
+      }
+      // Sadece etkileşimli testte, anahtar yoksa veya yenilenemiyorsa onay iste.
+      if (input?.authorizeIfNeeded && e instanceof IdeasoftError && ['NOT_CONNECTED', 'AUTH_EXPIRED', 'AUTH_INVALID'].includes(e.code)) {
+        const { authorizeUrl } = await startAuthorization(store, userId);
+        return reply.code(202).send({ ok: false, authorizeUrl });
       }
       await audit({ organizationId: orgId, userId, action: 'store.connection_tested', targetType: 'store', targetId: id, meta: { ok: false, code: appErr.code } });
       throw appErr;
