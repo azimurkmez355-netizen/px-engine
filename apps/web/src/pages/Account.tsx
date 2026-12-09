@@ -238,7 +238,7 @@ export function HelpPage() {
             <li>Entegrasyonlar › IdeaSoft sayfasında mağazayı ekleyin (önce Test ortamı önerilir).</li>
             <li>IdeaSoft yönetim panelinde bir API uygulaması oluşturun; PX Engine'in gösterdiği dönüş adresini girin.</li>
             <li>Uygulamaya yalnızca ürün, marka ve kategori <b>okuma</b> izinleri verin.</li>
-            <li>Client ID ve Client Secret'ı PX Engine'e girin, ardından "IdeaSoft ile yetkilendir" butonuyla onay verin.</li>
+            <li>Client ID ve Client Secret'ı girip “Kaydet ve test et”e basın. Bilgiler zaten kayıtlıysa “Bağlantıyı test et”i kullanın. IdeaSoft onay isterse test dönüşte otomatik devam eder.</li>
             <li>Bağlantı testi başarılı olduktan sonra ilk senkronizasyonu başlatın.</li>
           </ol>
         </Card>

@@ -2,7 +2,7 @@ type Tone = 'neutral' | 'accent' | 'ok' | 'warn' | 'bad';
 
 export const STORE_STATUS: Record<string, { label: string; tone: Tone }> = {
   PENDING_CREDENTIALS: { label: 'API bilgisi bekleniyor', tone: 'neutral' },
-  AWAITING_AUTHORIZATION: { label: 'Yetkilendirme bekleniyor', tone: 'warn' },
+  AWAITING_AUTHORIZATION: { label: 'Bağlantı testi bekleniyor', tone: 'warn' },
   CONNECTED: { label: 'Bağlı', tone: 'ok' },
   ERROR: { label: 'Hata', tone: 'bad' },
   DISCONNECTED: { label: 'Bağlantı kesildi', tone: 'neutral' },

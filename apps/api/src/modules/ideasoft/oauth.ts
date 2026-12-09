@@ -35,12 +35,17 @@ async function tokenRequest(domain: string, form: Record<string, string>) {
   });
   const text = await res.text();
   if (!res.ok) {
+    if (res.status === 429) throw new IdeasoftError('RATE_LIMITED', 'HTTP 429', res.status);
+    if (res.status >= 500) throw new IdeasoftError('UPSTREAM_ERROR', `HTTP ${res.status}`, res.status);
     // Yanıt gövdesi gizli bilgi içerebilir; yalnızca durum kodu ve kısa hata kodu taşınır.
     let errCode = '';
     try {
       errCode = String((JSON.parse(text) as { error?: string }).error ?? '');
     } catch {
       /* yoksay */
+    }
+    if (form.grant_type === 'refresh_token' && (errCode === 'invalid_grant' || errCode === 'invalid_token')) {
+      throw new IdeasoftError('AUTH_EXPIRED', `HTTP ${res.status}`, res.status);
     }
     throw new IdeasoftError('TOKEN_EXCHANGE_FAILED', `HTTP ${res.status}${errCode ? ` ${errCode}` : ''}`, res.status);
   }
@@ -84,27 +89,23 @@ export async function refreshAccessToken(storeId: string): Promise<string> {
   const store = await prisma.store.findUniqueOrThrow({ where: { id: storeId }, include: { credential: true } });
   const c = store.credential;
   if (!c?.encRefreshToken) throw new IdeasoftError('AUTH_EXPIRED', 'Yenileme anahtarı yok');
-  try {
-    const t = await tokenRequest(store.domain, {
-      grant_type: 'refresh_token',
-      client_id: decryptSecret(c.encClientId),
-      client_secret: decryptSecret(c.encClientSecret),
-      refresh_token: decryptSecret(c.encRefreshToken),
-    });
-    await saveTokens(storeId, t);
-    return t.access_token;
-  } catch (e) {
-    if (e instanceof IdeasoftError && e.code === 'TOKEN_EXCHANGE_FAILED') {
-      throw new IdeasoftError('AUTH_EXPIRED', e.httpStatus ? `HTTP ${e.httpStatus}` : undefined);
-    }
-    throw e;
-  }
+  const t = await tokenRequest(store.domain, {
+    grant_type: 'refresh_token',
+    client_id: decryptSecret(c.encClientId),
+    client_secret: decryptSecret(c.encClientSecret),
+    refresh_token: decryptSecret(c.encRefreshToken),
+  });
+  await saveTokens(storeId, t);
+  return t.access_token;
 }
 
 /** Geçerli bir erişim anahtarı döndürür; süresi dolmak üzereyse yeniler. */
 export async function getAccessToken(storeId: string): Promise<string> {
   const c = await prisma.storeCredential.findUnique({ where: { storeId } });
-  if (!c?.encAccessToken) throw new IdeasoftError('NOT_CONNECTED');
+  if (!c?.encAccessToken) {
+    if (c?.encRefreshToken) return refreshAccessToken(storeId);
+    throw new IdeasoftError('NOT_CONNECTED');
+  }
   if (c.accessTokenExpiresAt && c.accessTokenExpiresAt.getTime() < Date.now() + 60_000) {
     return refreshAccessToken(storeId);
   }

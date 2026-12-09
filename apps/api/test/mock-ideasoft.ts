@@ -10,6 +10,7 @@ export interface MockState {
   requests: Array<{ method: string; path: string; auth?: string }>;
   tokenCalls: Array<Record<string, string>>;
   failProductsWith?: number;
+  refreshError?: 'invalid_grant' | 'server_error';
   rateLimitOnce?: boolean;
   expireTokenOnce?: boolean;
   validTokens: Set<string>;
@@ -27,6 +28,10 @@ export async function startMockIdeasoft() {
       if (url.pathname === '/oauth/v2/token' && req.method === 'POST') {
         const form = Object.fromEntries(new URLSearchParams(body));
         state.tokenCalls.push(form);
+        if (form.grant_type === 'refresh_token' && state.refreshError) {
+          res.writeHead(state.refreshError === 'invalid_grant' ? 400 : 503, { 'content-type': 'application/json' });
+          return res.end(JSON.stringify({ error: state.refreshError }));
+        }
         if (form.client_secret !== 'secret-xyz') {
           res.writeHead(400, { 'content-type': 'application/json' });
           return res.end(JSON.stringify({ error: 'invalid_client' }));

@@ -47,7 +47,7 @@ Testleri çalıştırmak için:
 pnpm --filter @px/api test
 ```
 
-Testler ayrı `px_engine_test` veritabanını kullanır. API testleri 37 adettir ve gerçek PostgreSQL ile yerel bir IdeaSoft taklit sunucusuna karşı çalışır. Bu taklit sunucu yalnızca test içindir; uygulama kodu onu kullanmaz.
+API testleri ayrı bir PostgreSQL veritabanı (`px_engine_test`) ve yerel bir IdeaSoft test sunucusu kullanır. Bu sunucu yalnızca testlerde çalışır.
 
 ### Ortam değişkenleri
 
@@ -72,21 +72,16 @@ Gizli değerler yalnızca backend ortamında tutulur. Frontend koduna hiçbir an
 2. IdeaSoft yönetim panelinde bir API uygulaması oluşturun:
    - Panelin gösterdiği dönüş adresini girin: `{API_URL}/integrations/ideasoft/callback`.
    - Yalnızca ürün, marka ve kategori **okuma** izinleri verin.
-3. Client ID ve Client Secret'ı panele girin. Değerler sunucuda şifrelenir ve bir daha gösterilmez.
-4. **IdeaSoft ile yetkilendir** butonuna basın. Panel, OAuth onayı alındıktan sonra mağazadan 1 ürün okur. Bu okuma başarılı olmadan "Bağlı" durumu gösterilmez.
-5. **İlk senkronizasyonu başlat** butonuna basın. Senkronizasyon şöyle çalışır:
+3. Client ID ve Client Secret'ı girip **Kaydet ve test et** düğmesine basın. Bilgiler zaten kayıtlıysa **Bağlantıyı test et** düğmesini kullanın. PX Engine mevcut erişim anahtarını kullanır ve gerektiğinde yeniler. Aynı API bilgilerini yeniden kaydetmek erişimi sıfırlamaz.
+   - İlk bağlantıda veya erişim yenilenemediğinde IdeaSoft onay isteyebilir. Onaydan sonra test otomatik devam eder.
+   - Mağaza, ürün listesine yapılan salt okunur istek başarılı olduğunda **Bağlı** görünür. Okuma izni eksikse IdeaSoft panelinde izni güncelleyip testi tekrar çalıştırın.
+4. **İlk senkronizasyonu başlat** düğmesine basın. Senkronizasyon şöyle çalışır:
    - Ürünler sayfalanarak çekilir ve `(mağaza, IdeaSoft ürün ID)` ile tekilleştirilir.
    - Değişiklikler alan bazında kaydedilir.
    - Mağazadan kalkan ürünler silinmez, işaretlenir.
    - 24 saatte bir otomatik senkronizasyon yapılır.
 
-> ⚠️ **Doğrulanması gereken nokta:** Geliştirme ortamından IdeaSoft resmi API dokümantasyonuna erişilemedi. Uç nokta yolları yaygın IdeaSoft Admin API yapısına göre varsayılan olarak ayarlandı:
-> - `/admin/user/auth`
-> - `/oauth/v2/token`
-> - `/admin-api/products`
-> - toplam ürün sayısı için `total_count` başlığı
->
-> İlk gerçek bağlantıda bunları doğrulayın; farklıysa `IDEASOFT_*` değişkenleriyle değiştirin. Bir yol yanlışsa bağlantı açık bir hata koduyla başarısız olur, sahte başarı gösterilmez.
+> [IdeaSoft kimlik doğrulama rehberi](https://ideasoft.dev/tr/getting-started/authentication) onay için `/panel/auth`, anahtar alma ve yenileme için `/oauth/v2/token` yolunu belirtir. Eski bir kurulumda `IDEASOFT_AUTHORIZE_PATH` tanımlıysa kaldırın veya `/panel/auth` olarak güncelleyin.
 
 ### Güvenlik kuralları (uygulanan)
 
